@@ -141,7 +141,7 @@ func runSubscriptionStatus(cmd *cobra.Command, args []string) error {
 
 	result := map[string]interface{}{
 		"subscription_state": sub.SubscriptionState,
-		"latest_order_id":    sub.LatestOrderId,
+		"latest_order_id":    latestOrderID(sub.LineItems),
 	}
 
 	if sub.StartTime != "" {
@@ -152,15 +152,25 @@ func runSubscriptionStatus(cmd *cobra.Command, args []string) error {
 		items := make([]map[string]interface{}, 0, len(sub.LineItems))
 		for _, item := range sub.LineItems {
 			items = append(items, map[string]interface{}{
-				"product_id":    item.ProductId,
-				"expiry_time":   item.ExpiryTime,
-				"auto_renewing": item.AutoRenewingPlan != nil && item.AutoRenewingPlan.AutoRenewEnabled,
+				"product_id":      item.ProductId,
+				"latest_order_id": item.LatestSuccessfulOrderId,
+				"expiry_time":     item.ExpiryTime,
+				"auto_renewing":   item.AutoRenewingPlan != nil && item.AutoRenewingPlan.AutoRenewEnabled,
 			})
 		}
 		result["line_items"] = items
 	}
 
 	return output.Print(result)
+}
+
+func latestOrderID(items []*androidpublisher.SubscriptionPurchaseLineItem) string {
+	for _, item := range items {
+		if item != nil && item.LatestSuccessfulOrderId != "" {
+			return item.LatestSuccessfulOrderId
+		}
+	}
+	return ""
 }
 
 func runAcknowledge(cmd *cobra.Command, args []string) error {

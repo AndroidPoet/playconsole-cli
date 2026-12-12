@@ -8,6 +8,7 @@ import (
 	"github.com/spf13/viper"
 
 	"github.com/AndroidPoet/playconsole-cli/internal/config"
+	"github.com/AndroidPoet/playconsole-cli/internal/output"
 )
 
 var (
@@ -15,6 +16,9 @@ var (
 	profile     string
 	timeout     string
 	dryRun      bool
+	editID      string
+
+	changesNotSentForReview bool
 )
 
 // SetPackageName sets the package name from the flag
@@ -35,6 +39,22 @@ func SetTimeout(t string) {
 // SetDryRun sets the dry-run mode
 func SetDryRun(d bool) {
 	dryRun = d
+}
+
+func SetEditID(id string) {
+	editID = id
+}
+
+func GetEditID() string {
+	return editID
+}
+
+func SetChangesNotSentForReview(v bool) {
+	changesNotSentForReview = v
+}
+
+func ChangesNotSentForReview() bool {
+	return changesNotSentForReview
 }
 
 // GetPackageName returns the package name from flag, env, or config
@@ -93,6 +113,14 @@ func ResolveTimeout(fallback time.Duration) time.Duration {
 // (the "track" key written by `init`), or "" when none is configured.
 func DefaultTrack() string {
 	return viper.GetString("track")
+}
+
+func DefaultTrackWithNotice() string {
+	track := DefaultTrack()
+	if track != "" {
+		output.PrintWarning("no --track given: using track '%s' from %s", track, viper.ConfigFileUsed())
+	}
+	return track
 }
 
 // IsDryRun returns whether dry-run mode is enabled

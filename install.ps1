@@ -61,6 +61,29 @@ try {
 
     Write-Host "==> Downloading $($asset.name)..." -ForegroundColor Green
     Invoke-WebRequest -Uri $asset.browser_download_url -Headers $headers -OutFile $archivePath
+
+    $checksumAsset = @($release.assets | Where-Object { $_.name -eq "checksums.txt" }) | Select-Object -First 1
+    if (-not $checksumAsset) {
+        throw "Release '$version' has no checksums.txt, so the download cannot be verified."
+    }
+    $checksumPath = Join-Path $tempRoot "checksums.txt"
+    Invoke-WebRequest -Uri $checksumAsset.browser_download_url -Headers $headers -OutFile $checksumPath
+    $expectedHash = $null
+    foreach ($line in Get-Content -LiteralPath $checksumPath) {
+        $parts = $line -split '\s+', 2
+        if ($parts.Count -eq 2 -and $parts[1].Trim() -eq $asset.name) {
+            $expectedHash = $parts[0].Trim()
+        }
+    }
+    if (-not $expectedHash) {
+        throw "checksums.txt has no entry for $($asset.name)."
+    }
+    $actualHash = (Get-FileHash -LiteralPath $archivePath -Algorithm SHA256).Hash
+    if ($actualHash -ne $expectedHash) {
+        throw "Checksum mismatch for $($asset.name): expected $expectedHash, got $actualHash."
+    }
+    Write-Host "==> Checksum verified" -ForegroundColor Green
+
     Expand-Archive -LiteralPath $archivePath -DestinationPath $extractDir -Force
 
     $binary = Get-ChildItem -LiteralPath $extractDir -Filter "playconsole-cli.exe" -File -Recurse | Select-Object -First 1

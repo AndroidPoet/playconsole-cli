@@ -6,6 +6,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/AndroidPoet/playconsole-cli/cmd/playconsole-cli/commands/diff"
 	"github.com/AndroidPoet/playconsole-cli/internal/api"
 	"github.com/AndroidPoet/playconsole-cli/internal/cli"
 	"github.com/AndroidPoet/playconsole-cli/internal/output"
@@ -21,9 +22,13 @@ when you need manual control over the edit lifecycle.
 
 Workflow:
   1. gpc edits create    - Start a new edit session
-  2. Make changes (e.g. 'gpc bundles upload --commit=false')
+  2. Make changes with --edit-id (e.g. 'gpc bundles upload --edit-id ID')
   3. gpc edits validate  - Validate changes before committing
-  4. gpc edits commit    - Commit changes to make them live`,
+  4. gpc edits commit    - Commit changes to make them live
+
+Play keeps one open edit per app. Any command run without --edit-id opens
+its own edit and discards the one you are staging, so pass --edit-id to
+every command, including read-only ones, until you commit.`,
 }
 
 var createCmd = &cobra.Command{
@@ -103,6 +108,9 @@ func runCreate(cmd *cobra.Command, args []string) error {
 		return err
 	}
 	// Don't close/delete - we want to keep this edit open
+	if err := diff.SaveBaseline(client, edit); err != nil {
+		output.PrintWarning("could not save the live baseline, so 'gpc diff' will not work for this edit: %v", err)
+	}
 
 	output.PrintSuccess("Edit session created")
 	return output.Print(map[string]interface{}{
@@ -110,7 +118,7 @@ func runCreate(cmd *cobra.Command, args []string) error {
 		"package":    cli.GetPackageName(),
 		"expires_in": "1 hour",
 		"next_steps": []string{
-			"Upload with --commit=false to keep the edit open",
+			fmt.Sprintf("Stage changes: add --edit-id %s to upload, listing, image or track commands", edit.ID()),
 			fmt.Sprintf("Validate: gpc edits validate --edit-id %s", edit.ID()),
 			fmt.Sprintf("Commit: gpc edits commit --edit-id %s", edit.ID()),
 		},
@@ -197,6 +205,7 @@ func runCommit(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
+	diff.RemoveBaseline(cli.GetPackageName(), editID)
 	output.PrintSuccess("Edit committed successfully")
 	return output.Print(map[string]interface{}{
 		"edit_id":   editID,
@@ -234,6 +243,7 @@ func runDelete(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
+	diff.RemoveBaseline(cli.GetPackageName(), editID)
 	output.PrintSuccess("Edit deleted: %s", editID)
 	return nil
 }

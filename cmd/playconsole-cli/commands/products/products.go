@@ -2,7 +2,9 @@ package products
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"sort"
 	"strings"
@@ -10,6 +12,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"google.golang.org/api/androidpublisher/v3"
+	"google.golang.org/api/googleapi"
 
 	"github.com/AndroidPoet/playconsole-cli/internal/api"
 	"github.com/AndroidPoet/playconsole-cli/internal/cli"
@@ -63,8 +66,11 @@ var (
 	title       string
 	description string
 	updateMask  string
+	regionsVer  string
 	pageSize    int64
 )
+
+const defaultRegionsVersion = "2026/01"
 
 // fullUpdateMask covers every writable top-level field of a one-time product.
 const fullUpdateMask = "listings,purchaseOptions,offerTags,taxAndComplianceSettings,restrictedPaymentCountries"
@@ -83,6 +89,7 @@ func init() {
 	createCmd.Flags().StringVar(&title, "title", "", "override the listing title from the file")
 	createCmd.Flags().StringVar(&description, "description", "", "override the listing description from the file")
 	createCmd.Flags().StringVar(&updateMask, "update-mask", "", "comma-separated field mask (default: derived from the file's top-level keys)")
+	createCmd.Flags().StringVar(&regionsVer, "regions-version", defaultRegionsVersion, "regions version the prices are specified for")
 	cli.MustMarkFlagRequired(createCmd, "product-id")
 
 	// Update flags
@@ -91,6 +98,7 @@ func init() {
 	updateCmd.Flags().StringVar(&title, "title", "", "product title")
 	updateCmd.Flags().StringVar(&description, "description", "", "product description")
 	updateCmd.Flags().StringVar(&updateMask, "update-mask", "", "comma-separated field mask (default: derived from the file's top-level keys)")
+	updateCmd.Flags().StringVar(&regionsVer, "regions-version", defaultRegionsVersion, "regions version the prices are specified for")
 	cli.MustMarkFlagRequired(updateCmd, "product-id")
 
 	// Delete flags
@@ -297,11 +305,20 @@ func runCreate(cmd *cobra.Command, args []string) error {
 	ctx, cancel := client.Context()
 	defer cancel()
 
+	_, err = client.Monetization().Onetimeproducts.Get(client.GetPackageName(), productID).Context(ctx).Do()
+	if err == nil {
+		return fmt.Errorf("product '%s' already exists: use 'products update' to change it", productID)
+	}
+	var apiErr *googleapi.Error
+	if !errors.As(err, &apiErr) || apiErr.Code != http.StatusNotFound {
+		return fmt.Errorf("failed to check whether product '%s' exists: %w", productID, err)
+	}
+
 	// Use Patch with allowMissing=true to create
 	result, err := client.Monetization().Onetimeproducts.Patch(client.GetPackageName(), productID, product).
 		AllowMissing(true).
 		UpdateMask(mask).
-		RegionsVersionVersion("2026/01").
+		RegionsVersionVersion(regionsVer).
 		Context(ctx).
 		Do()
 	if err != nil {
@@ -366,7 +383,7 @@ func runUpdate(cmd *cobra.Command, args []string) error {
 
 	result, err := client.Monetization().Onetimeproducts.Patch(client.GetPackageName(), productID, product).
 		UpdateMask(mask).
-		RegionsVersionVersion("2026/01").
+		RegionsVersionVersion(regionsVer).
 		Context(ctx).
 		Do()
 	if err != nil {

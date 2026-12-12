@@ -267,7 +267,7 @@ func checkPublisherAPI(packageName string) CheckResult {
 
 	// Creating (and discarding) an edit exercises auth and package access.
 	started := time.Now()
-	edit, err := client.CreateEdit()
+	edit, err := client.OpenEdit()
 	if err != nil {
 		if apiErr := api.ParseAPIEnablementError(err); apiErr != nil {
 			return CheckResult{

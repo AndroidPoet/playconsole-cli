@@ -107,7 +107,7 @@ func runUpload(cmd *cobra.Command, args []string) error {
 		return err
 	}
 	if trackName == "" {
-		trackName = cli.DefaultTrack()
+		trackName = cli.DefaultTrackWithNotice()
 	}
 	if rolloutPct <= 0 || rolloutPct > 100 {
 		return fmt.Errorf("rollout percentage must be greater than 0 and at most 100")
@@ -147,7 +147,7 @@ func runUpload(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	edit, err := client.CreateEdit()
+	edit, err := client.OpenEdit()
 	if err != nil {
 		return err
 	}
@@ -213,7 +213,9 @@ func runUpload(cmd *cobra.Command, args []string) error {
 		if err := edit.Commit(); err != nil {
 			return err
 		}
-		output.PrintSuccess("Edit committed")
+		if !edit.IsStaged() {
+			output.PrintSuccess("Edit committed")
+		}
 	} else {
 		edit.Keep()
 		output.PrintInfo("Edit ID: %s (not committed, use 'gpc edits commit --edit-id %s' to commit)", edit.ID(), edit.ID())
@@ -236,7 +238,7 @@ func runList(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	edit, err := client.CreateEdit()
+	edit, err := client.OpenEdit()
 	if err != nil {
 		return err
 	}
@@ -273,7 +275,7 @@ func runFind(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	edit, err := client.CreateEdit()
+	edit, err := client.OpenEdit()
 	if err != nil {
 		return err
 	}
@@ -300,6 +302,13 @@ func runFind(cmd *cobra.Command, args []string) error {
 func runWait(cmd *cobra.Command, args []string) error {
 	if err := cli.RequirePackage(cmd); err != nil {
 		return err
+	}
+
+	if pollInterval <= 0 {
+		return fmt.Errorf("--interval must be a positive duration, got %s", pollInterval)
+	}
+	if waitTimeout <= 0 {
+		return fmt.Errorf("--timeout must be a positive duration, got %s", waitTimeout)
 	}
 
 	if cli.IsDryRun() {
@@ -353,6 +362,9 @@ func runWait(cmd *cobra.Command, args []string) error {
 		}
 
 		if time.Now().After(deadline) {
+			if err != nil {
+				return fmt.Errorf("timeout: bundle %d not processed after %s (last error: %w)", versionCode, waitTimeout, err)
+			}
 			return fmt.Errorf("timeout: bundle %d not processed after %s", versionCode, waitTimeout)
 		}
 

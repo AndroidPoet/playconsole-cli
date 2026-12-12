@@ -4,7 +4,9 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"net/url"
 	"os"
+	"strings"
 	"time"
 
 	"golang.org/x/oauth2/google"
@@ -13,6 +15,7 @@ import (
 
 	"github.com/AndroidPoet/playconsole-cli/internal/cli"
 	"github.com/AndroidPoet/playconsole-cli/internal/config"
+	"github.com/AndroidPoet/playconsole-cli/internal/output"
 )
 
 // Client wraps the Android Publisher API client
@@ -30,7 +33,7 @@ type debugTransport struct {
 
 func (t *debugTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	// Debug output goes to stderr so it never corrupts machine-readable stdout.
-	fmt.Fprintf(os.Stderr, "DEBUG: %s %s\n", req.Method, req.URL)
+	fmt.Fprintf(os.Stderr, "DEBUG: %s %s\n", req.Method, redactURL(req.URL))
 	resp, err := t.base.RoundTrip(req)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "DEBUG: request failed: %v\n", err)
@@ -38,6 +41,35 @@ func (t *debugTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	}
 	fmt.Fprintf(os.Stderr, "DEBUG: response %s\n", resp.Status)
 	return resp, nil
+}
+
+func redactURL(u *url.URL) string {
+	redacted := *u
+
+	segments := strings.Split(redacted.EscapedPath(), "/")
+	for i := 1; i < len(segments); i++ {
+		if segments[i-1] != "tokens" {
+			continue
+		}
+		token, action, hasAction := strings.Cut(segments[i], ":")
+		if token == "" {
+			continue
+		}
+		segments[i] = "REDACTED"
+		if hasAction {
+			segments[i] += ":" + action
+		}
+	}
+	redacted.Path = strings.Join(segments, "/")
+	redacted.RawPath = ""
+
+	query := redacted.Query()
+	if query.Has("token") {
+		query.Set("token", "REDACTED")
+		redacted.RawQuery = query.Encode()
+	}
+
+	return redacted.String()
 }
 
 // NewClient creates a new API client
@@ -171,6 +203,21 @@ type Edit struct {
 	cancel    context.CancelFunc
 	committed bool
 	keep      bool
+	staged    bool
+}
+
+func (c *Client) OpenEdit() (*Edit, error) {
+	id := cli.GetEditID()
+	if id == "" {
+		return c.CreateEdit()
+	}
+
+	edit, err := c.GetEdit(id)
+	if err != nil {
+		return nil, err
+	}
+	edit.staged = true
+	return edit, nil
 }
 
 // CreateEdit creates a new edit session
@@ -229,10 +276,25 @@ func (e *Edit) Validate() error {
 	return nil
 }
 
+func (e *Edit) IsStaged() bool {
+	return e.staged
+}
+
 // Commit commits the edit
 func (e *Edit) Commit() error {
-	_, err := e.client.service.Edits.Commit(e.client.packageName, e.editID).Context(e.ctx).Do()
-	if err != nil {
+	if e.staged {
+		output.PrintInfo("Changes staged in edit %s (not committed); run 'gpc edits commit --edit-id %s' to apply them", e.editID, e.editID)
+		return nil
+	}
+
+	call := e.client.service.Edits.Commit(e.client.packageName, e.editID).Context(e.ctx)
+	if cli.ChangesNotSentForReview() {
+		call = call.ChangesNotSentForReview(true)
+	}
+	if _, err := call.Do(); err != nil {
+		if strings.Contains(err.Error(), "changesNotSentForReview") && !cli.ChangesNotSentForReview() {
+			return fmt.Errorf("failed to commit edit (retry with --changes-not-sent-for-review, then send the changes for review in Play Console): %w", err)
+		}
 		return fmt.Errorf("failed to commit edit: %w", err)
 	}
 	e.committed = true

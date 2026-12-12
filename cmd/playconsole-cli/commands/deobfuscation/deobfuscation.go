@@ -98,7 +98,7 @@ func runUpload(cmd *cobra.Command, args []string) error {
 	}
 
 	// Create edit session
-	edit, err := client.CreateEdit()
+	edit, err := client.OpenEdit()
 	if err != nil {
 		return err
 	}

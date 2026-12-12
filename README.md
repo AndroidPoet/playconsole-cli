@@ -217,8 +217,8 @@ gpc users grant --email "dev@company.com" --role releaseManager
 ```bash
 gpc doctor                                             # Validate setup
 gpc init --package com.example.app                     # Create project config
-gpc diff --edit-id EDIT_ID                             # Compare an open edit vs live
-gpc recovery list                                      # App recovery actions
+gpc diff --edit-id EDIT_ID                             # Compare a staged edit vs live
+gpc recovery list --version-code 42                    # App recovery actions
 gpc completion zsh > "${fpath[1]}/_gpc"                # Shell completions
 ```
 
@@ -298,6 +298,7 @@ Set up a staged rollout to production starting at 5%
 | `GPC_PROFILE` | Auth profile to use |
 | `GPC_OUTPUT` | Format: `json` \| `table` \| `tsv` \| `csv` \| `yaml` \| `markdown` |
 | `GPC_TIMEOUT` | Per-request timeout override, e.g. `120s` |
+| `GPC_CHANGES_NOT_SENT_FOR_REVIEW` | Set to `true` to commit without sending changes for review |
 | `GPC_DEBUG` | `1`/`true` to log API requests and responses to stderr |
 
 Precedence is flag > environment variable > `.gpc.yaml` project config > profile default.

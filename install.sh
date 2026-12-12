@@ -104,11 +104,33 @@ else
     TMPDIR=$(mktemp -d)
     cd "$TMPDIR"
 
-    if [ -n "$AUTH_HEADER" ]; then
-        curl -fsSL -H "$AUTH_HEADER" -H "Accept: application/octet-stream" -o archive "$DOWNLOAD_URL"
-    else
-        curl -fsSL -o archive "$DOWNLOAD_URL"
+    fetch() {
+        if [ -n "$AUTH_HEADER" ]; then
+            curl -fsSL -H "$AUTH_HEADER" -H "Accept: application/octet-stream" -o "$1" "$2"
+        else
+            curl -fsSL -o "$1" "$2"
+        fi
+    }
+
+    fetch archive "$DOWNLOAD_URL"
+
+    ARCHIVE_NAME="${DOWNLOAD_URL##*/}"
+    fetch checksums.txt "${DOWNLOAD_URL%/*}/checksums.txt" || error "Failed to download checksums.txt for this release."
+    EXPECTED_SUM=$(awk -v name="$ARCHIVE_NAME" '$2 == name { print $1 }' checksums.txt)
+    if [ -z "$EXPECTED_SUM" ]; then
+        error "checksums.txt has no entry for $ARCHIVE_NAME"
     fi
+    if command -v sha256sum > /dev/null 2>&1; then
+        ACTUAL_SUM=$(sha256sum archive | cut -d' ' -f1)
+    elif command -v shasum > /dev/null 2>&1; then
+        ACTUAL_SUM=$(shasum -a 256 archive | cut -d' ' -f1)
+    else
+        error "Neither sha256sum nor shasum is available to verify the download."
+    fi
+    if [ "$EXPECTED_SUM" != "$ACTUAL_SUM" ]; then
+        error "Checksum mismatch for $ARCHIVE_NAME (expected $EXPECTED_SUM, got $ACTUAL_SUM)"
+    fi
+    info "Checksum verified"
 
     # Extract
     if [ "$OS" = "windows" ]; then

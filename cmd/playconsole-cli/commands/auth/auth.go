@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 
 	"github.com/spf13/cobra"
 
@@ -89,6 +90,10 @@ func init() {
 
 func runLogin(cmd *cobra.Command, args []string) error {
 	// Validate credentials source
+	if strings.TrimSpace(profileName) == "" {
+		return fmt.Errorf("--name must not be empty")
+	}
+
 	if credentialsPath == "" && credentialsB64 == "" {
 		return fmt.Errorf("either --credentials or --credentials-base64 is required")
 	}
@@ -134,6 +139,9 @@ func runLogin(cmd *cobra.Command, args []string) error {
 
 	// Save to config
 	config.SetProfile(profile)
+	if cfg := config.GetConfig(); !profileExists(cfg.DefaultProfile) {
+		config.SetDefaultProfile(profileName)
+	}
 	if err := config.Save(); err != nil {
 		return err
 	}
@@ -166,6 +174,20 @@ func validateServiceAccountJSON(data []byte) error {
 		return fmt.Errorf("credentials are missing client_email or private_key")
 	}
 	return nil
+}
+
+func profileExists(name string) bool {
+	_, ok := config.GetConfig().Profiles[name]
+	return ok
+}
+
+func fallbackProfile() string {
+	names := config.ListProfiles()
+	if len(names) == 0 {
+		return "default"
+	}
+	sort.Strings(names)
+	return names[0]
 }
 
 func runSwitch(cmd *cobra.Command, args []string) error {
@@ -257,7 +279,7 @@ func runDelete(cmd *cobra.Command, args []string) error {
 	config.DeleteProfile(profileName)
 	// Do not leave the default pointing at a profile that no longer exists.
 	if cfg.DefaultProfile == profileName {
-		config.SetDefaultProfile("default")
+		config.SetDefaultProfile(fallbackProfile())
 	}
 	if err := config.Save(); err != nil {
 		return err

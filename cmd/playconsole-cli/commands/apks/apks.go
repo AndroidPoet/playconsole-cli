@@ -66,7 +66,7 @@ func runUpload(cmd *cobra.Command, args []string) error {
 		return err
 	}
 	if trackName == "" {
-		trackName = cli.DefaultTrack()
+		trackName = cli.DefaultTrackWithNotice()
 	}
 
 	// Validate file
@@ -92,7 +92,11 @@ func runUpload(cmd *cobra.Command, args []string) error {
 	output.PrintWarning("APK format is deprecated. Consider using App Bundles (AAB) instead.")
 
 	if cli.IsDryRun() {
-		output.PrintInfo("Dry run: would upload %s (%d bytes)", absPath, info.Size())
+		if trackName != "" {
+			output.PrintInfo("Dry run: would upload %s (%d bytes) and assign it to track '%s'", absPath, info.Size(), trackName)
+		} else {
+			output.PrintInfo("Dry run: would upload %s (%d bytes)", absPath, info.Size())
+		}
 		return nil
 	}
 
@@ -101,7 +105,7 @@ func runUpload(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	edit, err := client.CreateEdit()
+	edit, err := client.OpenEdit()
 	if err != nil {
 		return err
 	}
@@ -151,7 +155,9 @@ func runUpload(cmd *cobra.Command, args []string) error {
 		if err := edit.Commit(); err != nil {
 			return err
 		}
-		output.PrintSuccess("Edit committed")
+		if !edit.IsStaged() {
+			output.PrintSuccess("Edit committed")
+		}
 	} else {
 		edit.Keep()
 		output.PrintInfo("Edit ID: %s (not committed, use 'gpc edits commit --edit-id %s' to commit)", edit.ID(), edit.ID())
@@ -178,7 +184,7 @@ func runList(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	edit, err := client.CreateEdit()
+	edit, err := client.OpenEdit()
 	if err != nil {
 		return err
 	}

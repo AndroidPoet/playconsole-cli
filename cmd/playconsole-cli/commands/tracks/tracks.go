@@ -149,7 +149,7 @@ func runList(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	edit, err := client.CreateEdit()
+	edit, err := client.OpenEdit()
 	if err != nil {
 		return err
 	}
@@ -196,7 +196,7 @@ func runGet(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	edit, err := client.CreateEdit()
+	edit, err := client.OpenEdit()
 	if err != nil {
 		return err
 	}
@@ -286,7 +286,7 @@ func runUpdate(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	edit, err := client.CreateEdit()
+	edit, err := client.OpenEdit()
 	if err != nil {
 		return err
 	}
@@ -323,7 +323,7 @@ func runPromote(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	edit, err := client.CreateEdit()
+	edit, err := client.OpenEdit()
 	if err != nil {
 		return err
 	}
@@ -337,13 +337,14 @@ func runPromote(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("failed to get source track '%s': %w", fromTrack, err)
 	}
 
+	source := releaseToPromote(sourceTrack.Releases, versionCode)
+
 	// Find version codes to promote
 	var codesToPromote []int64
 	if versionCode > 0 {
 		codesToPromote = []int64{versionCode}
-	} else if len(sourceTrack.Releases) > 0 {
-		// Use latest release's version codes
-		codesToPromote = sourceTrack.Releases[0].VersionCodes
+	} else if source != nil {
+		codesToPromote = source.VersionCodes
 	}
 
 	if len(codesToPromote) == 0 {
@@ -354,6 +355,10 @@ func runPromote(cmd *cobra.Command, args []string) error {
 	release := &androidpublisher.TrackRelease{
 		VersionCodes: codesToPromote,
 		Status:       "completed",
+	}
+	if source != nil {
+		release.Name = source.Name
+		release.ReleaseNotes = source.ReleaseNotes
 	}
 
 	if rolloutPercentage < 100 {
@@ -386,6 +391,28 @@ func runPromote(cmd *cobra.Command, args []string) error {
 	return output.Print(updated)
 }
 
+func releaseToPromote(releases []*androidpublisher.TrackRelease, wanted int64) *androidpublisher.TrackRelease {
+	var best *androidpublisher.TrackRelease
+	var bestCode int64
+	for _, release := range releases {
+		if release == nil {
+			continue
+		}
+		for _, code := range release.VersionCodes {
+			if wanted > 0 {
+				if code == wanted {
+					return release
+				}
+				continue
+			}
+			if best == nil || code > bestCode {
+				best, bestCode = release, code
+			}
+		}
+	}
+	return best
+}
+
 func runHalt(cmd *cobra.Command, args []string) error {
 	if err := cli.RequirePackage(cmd); err != nil {
 		return err
@@ -396,7 +423,7 @@ func runHalt(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	edit, err := client.CreateEdit()
+	edit, err := client.OpenEdit()
 	if err != nil {
 		return err
 	}
@@ -450,7 +477,7 @@ func runComplete(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	edit, err := client.CreateEdit()
+	edit, err := client.OpenEdit()
 	if err != nil {
 		return err
 	}

@@ -91,7 +91,7 @@ func runList(cmd *cobra.Command, args []string) error {
 	}
 
 	// Create edit to read track info
-	edit, err := client.CreateEdit()
+	edit, err := client.OpenEdit()
 	if err != nil {
 		return err
 	}
@@ -131,9 +131,14 @@ func runUpdate(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	countryCodes := strings.Split(countries, ",")
-	for i := range countryCodes {
-		countryCodes[i] = strings.TrimSpace(strings.ToUpper(countryCodes[i]))
+	countryCodes := make([]string, 0)
+	for _, code := range strings.Split(countries, ",") {
+		if code = strings.TrimSpace(strings.ToUpper(code)); code != "" {
+			countryCodes = append(countryCodes, code)
+		}
+	}
+	if len(countryCodes) == 0 {
+		return fmt.Errorf("--countries must contain at least one country code")
 	}
 
 	if cli.IsDryRun() {
@@ -148,7 +153,7 @@ func runUpdate(cmd *cobra.Command, args []string) error {
 	}
 
 	// Create edit
-	edit, err := client.CreateEdit()
+	edit, err := client.OpenEdit()
 	if err != nil {
 		return err
 	}

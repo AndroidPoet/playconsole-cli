@@ -56,13 +56,17 @@ var addTargetingCmd = &cobra.Command{
 }
 
 var (
-	recoveryID int64
-	filePath   string
+	recoveryID  int64
+	versionCode int64
+	filePath    string
 )
 
 func init() {
 	createCmd.Flags().StringVar(&filePath, "file", "", "JSON file with recovery action definition")
 	cli.MustMarkFlagRequired(createCmd, "file")
+
+	listCmd.Flags().Int64Var(&versionCode, "version-code", 0, "app version code whose recovery actions to list")
+	cli.MustMarkFlagRequired(listCmd, "version-code")
 
 	deployCmd.Flags().Int64Var(&recoveryID, "recovery-id", 0, "recovery action ID")
 	deployCmd.Flags().Bool("confirm", false, "confirm destructive operation")
@@ -105,7 +109,7 @@ func runList(cmd *cobra.Command, args []string) error {
 	ctx, cancel := client.Context()
 	defer cancel()
 
-	resp, err := client.AppRecovery().List(client.GetPackageName()).Context(ctx).Do()
+	resp, err := client.AppRecovery().List(client.GetPackageName()).VersionCode(versionCode).Context(ctx).Do()
 	if err != nil {
 		return fmt.Errorf("failed to list recovery actions: %w", err)
 	}
@@ -120,6 +124,7 @@ func runList(cmd *cobra.Command, args []string) error {
 		result = append(result, RecoveryInfo{
 			RecoveryID: r.AppRecoveryId,
 			Status:     r.Status,
+			AppVersion: versionCode,
 		})
 	}
 

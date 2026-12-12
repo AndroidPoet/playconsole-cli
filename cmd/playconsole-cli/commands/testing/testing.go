@@ -155,7 +155,7 @@ func runInternalList(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	edit, err := client.CreateEdit()
+	edit, err := client.OpenEdit()
 	if err != nil {
 		return err
 	}
@@ -262,7 +262,7 @@ func runTestersList(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	edit, err := client.CreateEdit()
+	edit, err := client.OpenEdit()
 	if err != nil {
 		return err
 	}
@@ -321,7 +321,7 @@ func runTestersAdd(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	edit, err := client.CreateEdit()
+	edit, err := client.OpenEdit()
 	if err != nil {
 		return err
 	}
@@ -395,7 +395,7 @@ func runTestersRemove(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	edit, err := client.CreateEdit()
+	edit, err := client.OpenEdit()
 	if err != nil {
 		return err
 	}
@@ -429,6 +429,7 @@ func runTestersRemove(cmd *cobra.Command, args []string) error {
 	}
 
 	existing.GoogleGroups = newGroups
+	existing.ForceSendFields = append(existing.ForceSendFields, "GoogleGroups")
 
 	_, err = edit.Testers().Update(client.GetPackageName(), edit.ID(), trackName, existing).Context(ctx).Do()
 	if err != nil {

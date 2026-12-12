@@ -112,7 +112,7 @@ func runList(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	edit, err := client.CreateEdit()
+	edit, err := client.OpenEdit()
 	if err != nil {
 		return err
 	}
@@ -163,7 +163,7 @@ func runGet(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	edit, err := client.CreateEdit()
+	edit, err := client.OpenEdit()
 	if err != nil {
 		return err
 	}
@@ -206,7 +206,7 @@ func runUpdate(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	edit, err := client.CreateEdit()
+	edit, err := client.OpenEdit()
 	if err != nil {
 		return err
 	}
@@ -283,7 +283,7 @@ func runSync(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	edit, err := client.CreateEdit()
+	edit, err := client.OpenEdit()
 	if err != nil {
 		return err
 	}

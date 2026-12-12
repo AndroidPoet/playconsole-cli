@@ -3,6 +3,7 @@ package commands
 import (
 	"fmt"
 	"os"
+	"time"
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
@@ -24,6 +25,7 @@ var (
 	debug       bool
 	timeout     string
 	dryRun      bool
+	editID      string
 
 	versionStr string
 	commitStr  string
@@ -68,11 +70,21 @@ Design Philosophy:
 		// per-command fallback timeouts. Look at the root persistent flag rather
 		// than cmd.Flags(): some subcommands define their own local --timeout.
 		if cmd.Root().PersistentFlags().Lookup("timeout").Changed || os.Getenv("GPC_TIMEOUT") != "" || viper.InConfig("timeout") {
-			cli.SetTimeout(viper.GetString("timeout"))
+			value := viper.GetString("timeout")
+			if parsed, err := time.ParseDuration(value); err != nil || parsed <= 0 {
+				return fmt.Errorf("invalid timeout %q: use a positive duration such as 90s or 5m", value)
+			}
+			cli.SetTimeout(value)
 		} else {
 			cli.SetTimeout("")
 		}
 		cli.SetDryRun(dryRun)
+		cli.SetEditID(editID)
+		cli.SetChangesNotSentForReview(viper.GetBool("changes_not_sent_for_review"))
+
+		if format := viper.GetString("output"); !output.IsValidFormat(format) {
+			return fmt.Errorf("invalid output format %q: use %s", format, output.FormatNames)
+		}
 
 		// Initialize config
 		if err := config.Init(cfgFile, profile); err != nil {
@@ -112,6 +124,8 @@ func init() {
 	rootCmd.PersistentFlags().BoolVar(&debug, "debug", false, "show API requests/responses")
 	rootCmd.PersistentFlags().StringVar(&timeout, "timeout", "60s", "request timeout")
 	rootCmd.PersistentFlags().BoolVar(&dryRun, "dry-run", false, "preview changes without applying")
+	rootCmd.PersistentFlags().StringVar(&editID, "edit-id", "", "stage changes in this existing edit instead of committing a new one (see 'edits')")
+	rootCmd.PersistentFlags().Bool("changes-not-sent-for-review", false, "commit without sending changes for review (or GPC_CHANGES_NOT_SENT_FOR_REVIEW env)")
 
 	// Bind to viper
 	mustBindPFlag("package", rootCmd.PersistentFlags().Lookup("package"))
@@ -119,6 +133,7 @@ func init() {
 	mustBindPFlag("output", rootCmd.PersistentFlags().Lookup("output"))
 	mustBindPFlag("debug", rootCmd.PersistentFlags().Lookup("debug"))
 	mustBindPFlag("timeout", rootCmd.PersistentFlags().Lookup("timeout"))
+	mustBindPFlag("changes_not_sent_for_review", rootCmd.PersistentFlags().Lookup("changes-not-sent-for-review"))
 
 	// Environment variable bindings
 	mustBindEnv("package", "GPC_PACKAGE")
@@ -126,6 +141,7 @@ func init() {
 	mustBindEnv("output", "GPC_OUTPUT")
 	mustBindEnv("debug", "GPC_DEBUG")
 	mustBindEnv("timeout", "GPC_TIMEOUT")
+	mustBindEnv("changes_not_sent_for_review", "GPC_CHANGES_NOT_SENT_FOR_REVIEW")
 	mustBindEnv("credentials_path", "GPC_CREDENTIALS_PATH")
 	mustBindEnv("credentials_b64", "GPC_CREDENTIALS_B64")
 

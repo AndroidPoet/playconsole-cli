@@ -252,6 +252,12 @@ gpc vitals errors --days 28             # Aggregated error counts
 gpc vitals errors issues                # Grouped error issues with causes
 ```
 
+Rates are queried per day and averaged over `--days`, weighted by distinct users;
+the 7d/28d values are the rolling figures for the latest available day. The
+window ends at the newest day Play has data for. `distinct_users` is a daily
+average (the largest single-day value for `errors`). `slow-rendering` is only
+available for apps published in a Games category.
+
 ### devices
 
 View device catalog and compatibility.
@@ -317,7 +323,9 @@ Manage edit sessions (advanced — most commands handle edits internally).
 
 ```bash
 gpc edits create                        # Start new edit session
-gpc bundles upload --file app.aab --track internal --commit=false   # Stage changes, keep edit open
+gpc bundles upload --file app.aab --track internal --edit-id EDIT_ID   # Stage an upload in it
+gpc listings update --locale en-US --title "New" --edit-id EDIT_ID     # Stage more changes
+gpc diff --edit-id EDIT_ID              # Review staged changes against live
 gpc edits get --edit-id EDIT_ID         # Get existing edit
 gpc edits validate --edit-id EDIT_ID    # Validate changes
 gpc edits commit --edit-id EDIT_ID      # Commit edit (go live)
@@ -326,6 +334,12 @@ gpc edits delete --edit-id EDIT_ID --confirm   # Discard edit
 
 Commands that create their own edit discard it automatically if they fail, so a
 failed upload never leaves a stale edit behind.
+
+`--edit-id` is a global flag: any command that works through an edit stages its
+change in that edit and leaves it uncommitted. Play keeps one open edit per app,
+so a command run without `--edit-id` opens its own edit and discards the one you
+are staging. Pass `--edit-id` to every command, including read-only ones such as
+`tracks list`, until you run `edits commit`.
 
 ### availability
 
@@ -358,7 +372,7 @@ Alias: `gpc dt`
 Manage app recovery actions for production incidents.
 
 ```bash
-gpc recovery list                       # List recovery actions
+gpc recovery list --version-code 42     # List recovery actions for a version
 gpc recovery create --file recovery-action.json
 gpc recovery deploy --recovery-id 123 --confirm
 gpc recovery cancel --recovery-id 123 --confirm
@@ -375,9 +389,10 @@ gpc diff --edit-id EDIT_ID --section listings   # Listings only
 gpc diff --edit-id EDIT_ID --section tracks     # Tracks only
 ```
 
-Reports `added`, `removed` and `changed` locales/tracks. Without `--edit-id` there is
-nothing to compare (a fresh edit equals the live state), so the diff is empty. The
-edit passed in is left untouched.
+Reports `added`, `removed` and `changed` locales/tracks. The live state is the
+baseline that `gpc edits create` saves next to the config file, so diff works for
+edits opened with `edits create` on the same machine. The edit passed in is left
+untouched.
 
 ---
 
@@ -496,6 +511,8 @@ Available on every command:
 | `--quiet` | `-q` | Suppress non-essential output | `false` |
 | `--debug` | | Show API requests/responses | `false` |
 | `--dry-run` | | Preview without applying | `false` |
+| `--edit-id` | | Stage changes in an existing edit instead of committing a new one | |
+| `--changes-not-sent-for-review` | | Commit without sending the changes for review (`GPC_CHANGES_NOT_SENT_FOR_REVIEW`) | `false` |
 | `--timeout` | | Per-request timeout (overrides the per-command defaults, e.g. 5m for uploads) | `60s` |
 | `--config` | | Config file path | `~/.playconsole-cli/config.json` |
 | `--profile` | | Auth profile name | `GPC_PROFILE` env |

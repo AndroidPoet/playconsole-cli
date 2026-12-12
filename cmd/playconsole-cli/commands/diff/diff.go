@@ -1,7 +1,11 @@
 package diff
 
 import (
+	"encoding/json"
+	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"time"
@@ -11,6 +15,7 @@ import (
 
 	"github.com/AndroidPoet/playconsole-cli/internal/api"
 	"github.com/AndroidPoet/playconsole-cli/internal/cli"
+	"github.com/AndroidPoet/playconsole-cli/internal/config"
 	"github.com/AndroidPoet/playconsole-cli/internal/output"
 )
 
@@ -20,10 +25,11 @@ var DiffCmd = &cobra.Command{
 	Short: "Show differences between draft edit and live app",
 	Long: `Compare a draft edit against the live version of the app.
 
-The live state is read through a throwaway edit that is discarded
-afterwards; the draft edit given with --edit-id is left untouched.
-Listings are keyed by language and tracks by track name. Without
---edit-id there is no draft to compare, so all sets are empty.`,
+Play allows one open edit per app, so the live state cannot be read while
+a draft is open. 'gpc edits create' therefore saves the live state next to
+the config file, and diff compares the draft against that baseline. The
+draft edit given with --edit-id is left untouched. Listings are keyed by
+language and tracks by track name.`,
 	RunE: runDiff,
 }
 
@@ -33,7 +39,8 @@ var (
 )
 
 func init() {
-	DiffCmd.Flags().StringVar(&editID, "edit-id", "", "existing edit ID to compare against live (optional)")
+	DiffCmd.Flags().StringVar(&editID, "edit-id", "", "edit ID from 'gpc edits create' to compare against live")
+	cli.MustMarkFlagRequired(DiffCmd, "edit-id")
 	DiffCmd.Flags().StringVar(&section, "section", "all", "section to diff: listings, tracks, all")
 }
 
@@ -126,47 +133,80 @@ func tracksEqual(a, b *androidpublisher.Track) bool {
 	return releaseSignature(a) == releaseSignature(b)
 }
 
-func diffListings(client *api.Client, baseline, draft *api.Edit) DiffResult {
+type Baseline struct {
+	Listings map[string]*androidpublisher.Listing `json:"listings"`
+	Tracks   map[string]*androidpublisher.Track   `json:"tracks"`
+}
+
+func baselinePath(packageName, id string) string {
+	dir := filepath.Join(filepath.Dir(config.GetConfigPath()), "edit-baselines")
+	return filepath.Join(dir, fmt.Sprintf("%s-%s.json", packageName, id))
+}
+
+func SaveBaseline(client *api.Client, edit *api.Edit) error {
+	listings, err := fetchListings(client, edit)
+	if err != nil {
+		return err
+	}
+	tracks, err := fetchTracks(client, edit)
+	if err != nil {
+		return err
+	}
+
+	data, err := json.Marshal(Baseline{Listings: listings, Tracks: tracks})
+	if err != nil {
+		return err
+	}
+	path := baselinePath(client.GetPackageName(), edit.ID())
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		return err
+	}
+	return os.WriteFile(path, data, 0600)
+}
+
+func RemoveBaseline(packageName, id string) {
+	_ = os.Remove(baselinePath(packageName, id))
+}
+
+func loadBaseline(packageName, id string) (*Baseline, error) {
+	data, err := os.ReadFile(baselinePath(packageName, id))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, fmt.Errorf("no live baseline saved for edit %s: diff works for edits opened with 'gpc edits create' on this machine", id)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("failed to read baseline: %w", err)
+	}
+
+	baseline := &Baseline{}
+	if err := json.Unmarshal(data, baseline); err != nil {
+		return nil, fmt.Errorf("failed to parse baseline: %w", err)
+	}
+	return baseline, nil
+}
+
+func diffListings(client *api.Client, baseline *Baseline, draft *api.Edit) DiffResult {
 	result := newDiffResult("listings")
 
-	base, err := fetchListings(client, baseline)
+	current, err := fetchListings(client, draft)
 	if err != nil {
 		result.Error = err.Error()
 		return result
 	}
 
-	current := base
-	if draft != baseline {
-		current, err = fetchListings(client, draft)
-		if err != nil {
-			result.Error = err.Error()
-			return result
-		}
-	}
-
-	compare(&result, base, current, listingsEqual)
+	compare(&result, baseline.Listings, current, listingsEqual)
 	return result
 }
 
-func diffTracks(client *api.Client, baseline, draft *api.Edit) DiffResult {
+func diffTracks(client *api.Client, baseline *Baseline, draft *api.Edit) DiffResult {
 	result := newDiffResult("tracks")
 
-	base, err := fetchTracks(client, baseline)
+	current, err := fetchTracks(client, draft)
 	if err != nil {
 		result.Error = err.Error()
 		return result
 	}
 
-	current := base
-	if draft != baseline {
-		current, err = fetchTracks(client, draft)
-		if err != nil {
-			result.Error = err.Error()
-			return result
-		}
-	}
-
-	compare(&result, base, current, tracksEqual)
+	compare(&result, baseline.Tracks, current, tracksEqual)
 	return result
 }
 
@@ -181,29 +221,21 @@ func runDiff(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("invalid section '%s': use listings, tracks or all", section)
 	}
 
+	baseline, err := loadBaseline(cli.GetPackageName(), editID)
+	if err != nil {
+		return err
+	}
+
 	client, err := api.NewClient(cli.GetPackageName(), 60*time.Second)
 	if err != nil {
 		return err
 	}
 
-	// A fresh edit reflects the live app; it is discarded on Close.
-	baseline, err := client.CreateEdit()
+	draft, err := client.GetEdit(editID)
 	if err != nil {
 		return err
 	}
-	defer baseline.Close()
-
-	// The draft edit belongs to the caller and is kept on Close.
-	draft := baseline
-	if editID != "" {
-		draft, err = client.GetEdit(editID)
-		if err != nil {
-			return err
-		}
-		defer draft.Close()
-	} else {
-		output.PrintInfo("No --edit-id given: a fresh edit equals the live app, so there is nothing to compare")
-	}
+	defer draft.Close()
 
 	results := make([]DiffResult, 0, 2)
 

@@ -102,6 +102,9 @@ func Save() error {
 	if err := os.WriteFile(configPath, data, 0600); err != nil {
 		return fmt.Errorf("failed to write config: %w", err)
 	}
+	if err := os.Chmod(configPath, 0600); err != nil {
+		return fmt.Errorf("failed to restrict config permissions: %w", err)
+	}
 
 	return nil
 }

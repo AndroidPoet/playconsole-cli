@@ -4,10 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
+	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
+	"google.golang.org/api/googleapi"
 	playdeveloperreporting "google.golang.org/api/playdeveloperreporting/v1beta1"
 
 	"github.com/AndroidPoet/playconsole-cli/internal/api"
@@ -94,7 +98,12 @@ var (
 	days int
 )
 
-const reportingTimeZone = "America/Los_Angeles"
+const (
+	reportingTimeZone   = "America/Los_Angeles"
+	distinctUsersMetric = "distinctUsers"
+	dailyAggregation    = "DAILY"
+	issuesTimeZone      = "UTC"
+)
 
 // errNoData is returned when a metric set query succeeds but carries no rows
 // or values for the requested window.
@@ -192,9 +201,10 @@ type MemoryInfo struct {
 }
 
 type ErrorInfo struct {
-	ErrorReportCount float64 `json:"error_report_count"`
-	DistinctUsers    float64 `json:"distinct_users,omitempty"`
-	Period           string  `json:"period"`
+	ErrorReportCount float64            `json:"error_report_count"`
+	DistinctUsers    float64            `json:"distinct_users,omitempty"`
+	ByType           map[string]float64 `json:"by_type,omitempty"`
+	Period           string             `json:"period"`
 }
 
 func runCrashes(cmd *cobra.Command, args []string) error {
@@ -384,16 +394,16 @@ func runErrors(cmd *cobra.Command, args []string) error {
 	}
 	defer cancel()
 
-	metrics, err := queryErrorMetrics(client, ctx)
+	info, err := queryErrorCounts(client, ctx)
+	if errors.Is(err, errNoData) {
+		output.PrintInfo("No error reports for %s", periodLabel())
+		return output.Print(ErrorInfo{Period: periodLabel()})
+	}
 	if err != nil {
 		return err
 	}
 
-	return output.Print(ErrorInfo{
-		ErrorReportCount: metrics["errorReportCount"],
-		DistinctUsers:    metrics["distinctUsers"],
-		Period:           periodLabel(),
-	})
+	return output.Print(info)
 }
 
 func runErrorIssues(cmd *cobra.Command, args []string) error {
@@ -412,11 +422,11 @@ func runErrorIssues(cmd *cobra.Command, args []string) error {
 		IntervalStartTimeYear(int64(start.Year())).
 		IntervalStartTimeMonth(int64(start.Month())).
 		IntervalStartTimeDay(int64(start.Day())).
-		IntervalStartTimeTimeZoneId(reportingTimeZone).
+		IntervalStartTimeTimeZoneId(issuesTimeZone).
 		IntervalEndTimeYear(int64(end.Year())).
 		IntervalEndTimeMonth(int64(end.Month())).
 		IntervalEndTimeDay(int64(end.Day())).
-		IntervalEndTimeTimeZoneId(reportingTimeZone)
+		IntervalEndTimeTimeZoneId(issuesTimeZone)
 
 	type IssueInfo struct {
 		Name         string `json:"name"`
@@ -468,7 +478,12 @@ func reportingContext(cmd *cobra.Command) (*api.ReportingClient, context.Context
 }
 
 func queryCrashMetrics(client *api.ReportingClient, ctx context.Context) (map[string]float64, error) {
-	spec, err := timelineSpec()
+	name := fmt.Sprintf("%s/crashRateMetricSet", client.AppName())
+	set, err := client.Vitals().Crashrate.Get(name).Context(ctx).Do()
+	if err != nil {
+		return nil, fmt.Errorf("failed to read crashRateMetricSet freshness: %w", err)
+	}
+	spec, err := timelineSpec(set.FreshnessInfo)
 	if err != nil {
 		return nil, err
 	}
@@ -478,19 +493,21 @@ func queryCrashMetrics(client *api.ReportingClient, ctx context.Context) (map[st
 		TimelineSpec: spec,
 	}
 
-	resp, err := client.Vitals().Crashrate.Query(
-		fmt.Sprintf("%s/crashRateMetricSet", client.AppName()),
-		req,
-	).Context(ctx).Do()
+	resp, err := client.Vitals().Crashrate.Query(name, req).Context(ctx).Do()
 	if err != nil {
 		return nil, fmt.Errorf("failed to query crash rate metrics: %w", err)
 	}
 
-	return firstRowMetrics(resp.Rows)
+	return summarizeRows(resp.Rows)
 }
 
 func queryANRMetrics(client *api.ReportingClient, ctx context.Context) (map[string]float64, error) {
-	spec, err := timelineSpec()
+	name := fmt.Sprintf("%s/anrRateMetricSet", client.AppName())
+	set, err := client.Vitals().Anrrate.Get(name).Context(ctx).Do()
+	if err != nil {
+		return nil, fmt.Errorf("failed to read anrRateMetricSet freshness: %w", err)
+	}
+	spec, err := timelineSpec(set.FreshnessInfo)
 	if err != nil {
 		return nil, err
 	}
@@ -500,41 +517,46 @@ func queryANRMetrics(client *api.ReportingClient, ctx context.Context) (map[stri
 		TimelineSpec: spec,
 	}
 
-	resp, err := client.Vitals().Anrrate.Query(
-		fmt.Sprintf("%s/anrRateMetricSet", client.AppName()),
-		req,
-	).Context(ctx).Do()
+	resp, err := client.Vitals().Anrrate.Query(name, req).Context(ctx).Do()
 	if err != nil {
 		return nil, fmt.Errorf("failed to query ANR metrics: %w", err)
 	}
 
-	return firstRowMetrics(resp.Rows)
+	return summarizeRows(resp.Rows)
 }
 
 func querySlowStartMetrics(client *api.ReportingClient, ctx context.Context) (map[string]float64, error) {
-	spec, err := timelineSpec()
+	name := fmt.Sprintf("%s/slowStartRateMetricSet", client.AppName())
+	set, err := client.Vitals().Slowstartrate.Get(name).Context(ctx).Do()
+	if err != nil {
+		return nil, fmt.Errorf("failed to read slowStartRateMetricSet freshness: %w", err)
+	}
+	spec, err := timelineSpec(set.FreshnessInfo)
 	if err != nil {
 		return nil, err
 	}
 
 	req := &playdeveloperreporting.GooglePlayDeveloperReportingV1beta1QuerySlowStartRateMetricSetRequest{
 		Metrics:      []string{"slowStartRate", "slowStartRate7dUserWeighted", "slowStartRate28dUserWeighted", "distinctUsers"},
+		Dimensions:   []string{"startType"},
 		TimelineSpec: spec,
 	}
 
-	resp, err := client.Vitals().Slowstartrate.Query(
-		fmt.Sprintf("%s/slowStartRateMetricSet", client.AppName()),
-		req,
-	).Context(ctx).Do()
+	resp, err := client.Vitals().Slowstartrate.Query(name, req).Context(ctx).Do()
 	if err != nil {
 		return nil, fmt.Errorf("failed to query slow start metrics: %w", err)
 	}
 
-	return firstRowMetrics(resp.Rows)
+	return summarizeRows(resp.Rows)
 }
 
 func querySlowRenderingMetrics(client *api.ReportingClient, ctx context.Context) (map[string]float64, error) {
-	spec, err := timelineSpec()
+	name := fmt.Sprintf("%s/slowRenderingRateMetricSet", client.AppName())
+	set, err := client.Vitals().Slowrenderingrate.Get(name).Context(ctx).Do()
+	if err != nil {
+		return nil, fmt.Errorf("failed to read slowRenderingRateMetricSet freshness: %w", err)
+	}
+	spec, err := timelineSpec(set.FreshnessInfo)
 	if err != nil {
 		return nil, err
 	}
@@ -552,19 +574,25 @@ func querySlowRenderingMetrics(client *api.ReportingClient, ctx context.Context)
 		TimelineSpec: spec,
 	}
 
-	resp, err := client.Vitals().Slowrenderingrate.Query(
-		fmt.Sprintf("%s/slowRenderingRateMetricSet", client.AppName()),
-		req,
-	).Context(ctx).Do()
+	resp, err := client.Vitals().Slowrenderingrate.Query(name, req).Context(ctx).Do()
 	if err != nil {
+		var apiErr *googleapi.Error
+		if errors.As(err, &apiErr) && apiErr.Code == http.StatusForbidden && strings.Contains(apiErr.Message, "only accessible to games") {
+			return nil, fmt.Errorf("slow rendering metrics are only available for apps published in a Games category: %w", err)
+		}
 		return nil, fmt.Errorf("failed to query slow rendering metrics: %w", err)
 	}
 
-	return firstRowMetrics(resp.Rows)
+	return summarizeRows(resp.Rows)
 }
 
 func queryWakeupMetrics(client *api.ReportingClient, ctx context.Context) (map[string]float64, error) {
-	spec, err := timelineSpec()
+	name := fmt.Sprintf("%s/excessiveWakeupRateMetricSet", client.AppName())
+	set, err := client.Vitals().Excessivewakeuprate.Get(name).Context(ctx).Do()
+	if err != nil {
+		return nil, fmt.Errorf("failed to read excessiveWakeupRateMetricSet freshness: %w", err)
+	}
+	spec, err := timelineSpec(set.FreshnessInfo)
 	if err != nil {
 		return nil, err
 	}
@@ -574,19 +602,21 @@ func queryWakeupMetrics(client *api.ReportingClient, ctx context.Context) (map[s
 		TimelineSpec: spec,
 	}
 
-	resp, err := client.Vitals().Excessivewakeuprate.Query(
-		fmt.Sprintf("%s/excessiveWakeupRateMetricSet", client.AppName()),
-		req,
-	).Context(ctx).Do()
+	resp, err := client.Vitals().Excessivewakeuprate.Query(name, req).Context(ctx).Do()
 	if err != nil {
 		return nil, fmt.Errorf("failed to query excessive wakeup metrics: %w", err)
 	}
 
-	return firstRowMetrics(resp.Rows)
+	return summarizeRows(resp.Rows)
 }
 
 func queryWakelockMetrics(client *api.ReportingClient, ctx context.Context) (map[string]float64, error) {
-	spec, err := timelineSpec()
+	name := fmt.Sprintf("%s/stuckBackgroundWakelockRateMetricSet", client.AppName())
+	set, err := client.Vitals().Stuckbackgroundwakelockrate.Get(name).Context(ctx).Do()
+	if err != nil {
+		return nil, fmt.Errorf("failed to read stuckBackgroundWakelockRateMetricSet freshness: %w", err)
+	}
+	spec, err := timelineSpec(set.FreshnessInfo)
 	if err != nil {
 		return nil, err
 	}
@@ -596,19 +626,21 @@ func queryWakelockMetrics(client *api.ReportingClient, ctx context.Context) (map
 		TimelineSpec: spec,
 	}
 
-	resp, err := client.Vitals().Stuckbackgroundwakelockrate.Query(
-		fmt.Sprintf("%s/stuckBackgroundWakelockRateMetricSet", client.AppName()),
-		req,
-	).Context(ctx).Do()
+	resp, err := client.Vitals().Stuckbackgroundwakelockrate.Query(name, req).Context(ctx).Do()
 	if err != nil {
 		return nil, fmt.Errorf("failed to query stuck wakelock metrics: %w", err)
 	}
 
-	return firstRowMetrics(resp.Rows)
+	return summarizeRows(resp.Rows)
 }
 
 func queryMemoryMetrics(client *api.ReportingClient, ctx context.Context) (map[string]float64, error) {
-	spec, err := timelineSpec()
+	name := fmt.Sprintf("%s/lmkRateMetricSet", client.AppName())
+	set, err := client.Vitals().Lmkrate.Get(name).Context(ctx).Do()
+	if err != nil {
+		return nil, fmt.Errorf("failed to read lmkRateMetricSet freshness: %w", err)
+	}
+	spec, err := timelineSpec(set.FreshnessInfo)
 	if err != nil {
 		return nil, err
 	}
@@ -618,37 +650,37 @@ func queryMemoryMetrics(client *api.ReportingClient, ctx context.Context) (map[s
 		TimelineSpec: spec,
 	}
 
-	resp, err := client.Vitals().Lmkrate.Query(
-		fmt.Sprintf("%s/lmkRateMetricSet", client.AppName()),
-		req,
-	).Context(ctx).Do()
+	resp, err := client.Vitals().Lmkrate.Query(name, req).Context(ctx).Do()
 	if err != nil {
 		return nil, fmt.Errorf("failed to query LMK metrics: %w", err)
 	}
 
-	return firstRowMetrics(resp.Rows)
+	return summarizeRows(resp.Rows)
 }
 
-func queryErrorMetrics(client *api.ReportingClient, ctx context.Context) (map[string]float64, error) {
-	spec, err := timelineSpec()
+func queryErrorCounts(client *api.ReportingClient, ctx context.Context) (ErrorInfo, error) {
+	name := fmt.Sprintf("%s/errorCountMetricSet", client.AppName())
+	set, err := client.Vitals().Errors.Counts.Get(name).Context(ctx).Do()
 	if err != nil {
-		return nil, err
+		return ErrorInfo{}, fmt.Errorf("failed to read errorCountMetricSet freshness: %w", err)
+	}
+	spec, err := timelineSpec(set.FreshnessInfo)
+	if err != nil {
+		return ErrorInfo{}, err
 	}
 
 	req := &playdeveloperreporting.GooglePlayDeveloperReportingV1beta1QueryErrorCountMetricSetRequest{
 		Metrics:      []string{"errorReportCount", "distinctUsers"},
+		Dimensions:   []string{"reportType"},
 		TimelineSpec: spec,
 	}
 
-	resp, err := client.Vitals().Errors.Counts.Query(
-		fmt.Sprintf("%s/errorCountMetricSet", client.AppName()),
-		req,
-	).Context(ctx).Do()
+	resp, err := client.Vitals().Errors.Counts.Query(name, req).Context(ctx).Do()
 	if err != nil {
-		return nil, fmt.Errorf("failed to query error count metrics: %w", err)
+		return ErrorInfo{}, fmt.Errorf("failed to query error count metrics: %w", err)
 	}
 
-	return firstRowMetrics(resp.Rows)
+	return summarizeErrorCounts(resp.Rows)
 }
 
 // dateWindow returns the [start, end) day window for the configured --days,
@@ -669,17 +701,38 @@ func dateWindow() (time.Time, time.Time, error) {
 	return start, end, nil
 }
 
-func timelineSpec() (*playdeveloperreporting.GooglePlayDeveloperReportingV1beta1TimelineSpec, error) {
+type freshnessInfo = playdeveloperreporting.GooglePlayDeveloperReportingV1beta1FreshnessInfo
+
+func timelineSpec(freshness *freshnessInfo) (*playdeveloperreporting.GooglePlayDeveloperReportingV1beta1TimelineSpec, error) {
 	start, end, err := dateWindow()
 	if err != nil {
 		return nil, err
 	}
 
+	if latest := latestDailyEnd(freshness, end.Location()); !latest.IsZero() && latest.Before(end) {
+		end = latest
+		start = end.AddDate(0, 0, -days)
+	}
+
 	return &playdeveloperreporting.GooglePlayDeveloperReportingV1beta1TimelineSpec{
-		AggregationPeriod: "FULL_RANGE",
+		AggregationPeriod: dailyAggregation,
 		StartTime:         dateTime(start),
 		EndTime:           dateTime(end),
 	}, nil
+}
+
+func latestDailyEnd(freshness *freshnessInfo, loc *time.Location) time.Time {
+	if freshness == nil {
+		return time.Time{}
+	}
+	for _, f := range freshness.Freshnesses {
+		if f == nil || f.AggregationPeriod != dailyAggregation || f.LatestEndTime == nil {
+			continue
+		}
+		t := f.LatestEndTime
+		return time.Date(int(t.Year), time.Month(t.Month), int(t.Day), 0, 0, 0, 0, loc)
+	}
+	return time.Time{}
 }
 
 func dateTime(t time.Time) *playdeveloperreporting.GoogleTypeDateTime {
@@ -710,29 +763,136 @@ func optionalMetrics(
 	return metrics, err
 }
 
-func firstRowMetrics(rows []*playdeveloperreporting.GooglePlayDeveloperReportingV1beta1MetricsRow) (map[string]float64, error) {
-	if len(rows) == 0 {
-		return nil, fmt.Errorf("%w for %s", errNoData, periodLabel())
-	}
+type metricsRow = playdeveloperreporting.GooglePlayDeveloperReportingV1beta1MetricsRow
 
-	result := make(map[string]float64)
-	for _, metric := range rows[0].Metrics {
+func rowValues(row *metricsRow) (map[string]float64, error) {
+	values := make(map[string]float64)
+	for _, metric := range row.Metrics {
 		if metric == nil || metric.Metric == "" || metric.DecimalValue == nil {
 			continue
 		}
-
 		value, err := strconv.ParseFloat(metric.DecimalValue.Value, 64)
 		if err != nil {
 			return nil, fmt.Errorf("failed to parse metric %q value %q: %w", metric.Metric, metric.DecimalValue.Value, err)
 		}
-		result[metric.Metric] = value
+		values[metric.Metric] = value
+	}
+	return values, nil
+}
+
+func rowDay(row *metricsRow) int64 {
+	if row.StartTime == nil {
+		return 0
+	}
+	return row.StartTime.Year*10000 + row.StartTime.Month*100 + row.StartTime.Day
+}
+
+func summarizeRows(rows []*metricsRow) (map[string]float64, error) {
+	type parsedRow struct {
+		day    int64
+		values map[string]float64
 	}
 
-	if len(result) == 0 {
-		return nil, fmt.Errorf("%w: no metric values for %s", errNoData, periodLabel())
+	parsed := make([]parsedRow, 0, len(rows))
+	var latestDay int64
+	for _, row := range rows {
+		if row == nil {
+			continue
+		}
+		values, err := rowValues(row)
+		if err != nil {
+			return nil, err
+		}
+		if len(values) == 0 {
+			continue
+		}
+		day := rowDay(row)
+		if day > latestDay {
+			latestDay = day
+		}
+		parsed = append(parsed, parsedRow{day: day, values: values})
 	}
+	if len(parsed) == 0 {
+		return nil, fmt.Errorf("%w for %s", errNoData, periodLabel())
+	}
+
+	type accumulator struct {
+		weighted, weight, plain float64
+		count                   int
+	}
+	totals := make(map[string]*accumulator)
+	usersPerDay := make(map[int64]float64)
+
+	for _, row := range parsed {
+		users := row.values[distinctUsersMetric]
+		if users > usersPerDay[row.day] {
+			usersPerDay[row.day] = users
+		} else if _, seen := usersPerDay[row.day]; !seen {
+			usersPerDay[row.day] = users
+		}
+
+		for name, value := range row.values {
+			if name == distinctUsersMetric {
+				continue
+			}
+			if strings.HasSuffix(name, "UserWeighted") && row.day != latestDay {
+				continue
+			}
+			acc := totals[name]
+			if acc == nil {
+				acc = &accumulator{}
+				totals[name] = acc
+			}
+			acc.weighted += value * users
+			acc.weight += users
+			acc.plain += value
+			acc.count++
+		}
+	}
+
+	result := make(map[string]float64, len(totals)+1)
+	for name, acc := range totals {
+		if acc.weight > 0 {
+			result[name] = acc.weighted / acc.weight
+		} else {
+			result[name] = acc.plain / float64(acc.count)
+		}
+	}
+
+	var userSum float64
+	for _, users := range usersPerDay {
+		userSum += users
+	}
+	result[distinctUsersMetric] = math.Round(userSum / float64(len(usersPerDay)))
 
 	return result, nil
+}
+
+func summarizeErrorCounts(rows []*metricsRow) (ErrorInfo, error) {
+	info := ErrorInfo{Period: periodLabel(), ByType: make(map[string]float64)}
+	for _, row := range rows {
+		if row == nil {
+			continue
+		}
+		values, err := rowValues(row)
+		if err != nil {
+			return ErrorInfo{}, err
+		}
+		count := values["errorReportCount"]
+		info.ErrorReportCount += count
+		if users := values[distinctUsersMetric]; users > info.DistinctUsers {
+			info.DistinctUsers = users
+		}
+		for _, dimension := range row.Dimensions {
+			if dimension != nil && dimension.Dimension == "reportType" && dimension.StringValue != "" {
+				info.ByType[dimension.StringValue] += count
+			}
+		}
+	}
+	if len(rows) == 0 {
+		return ErrorInfo{}, fmt.Errorf("%w for %s", errNoData, periodLabel())
+	}
+	return info, nil
 }
 
 func periodLabel() string {

@@ -206,7 +206,7 @@ func runList(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	edit, err := client.CreateEdit()
+	edit, err := client.OpenEdit()
 	if err != nil {
 		return err
 	}
@@ -263,7 +263,7 @@ func runUpload(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	edit, err := client.CreateEdit()
+	edit, err := client.OpenEdit()
 	if err != nil {
 		return err
 	}
@@ -320,7 +320,7 @@ func runDelete(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	edit, err := client.CreateEdit()
+	edit, err := client.OpenEdit()
 	if err != nil {
 		return err
 	}
@@ -363,7 +363,7 @@ func runDeleteAll(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	edit, err := client.CreateEdit()
+	edit, err := client.OpenEdit()
 	if err != nil {
 		return err
 	}
@@ -409,7 +409,7 @@ func runSync(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	edit, err := client.CreateEdit()
+	edit, err := client.OpenEdit()
 	if err != nil {
 		return err
 	}
@@ -436,6 +436,7 @@ func runSync(cmd *cobra.Command, args []string) error {
 
 		types, err := os.ReadDir(localeDir)
 		if err != nil {
+			failures = append(failures, fmt.Sprintf("%s: %v", localeName, err))
 			continue
 		}
 
@@ -446,6 +447,7 @@ func runSync(cmd *cobra.Command, args []string) error {
 
 			typeName := typeEntry.Name()
 			if err := validateImageType(typeName); err != nil {
+				output.PrintWarning("Skipping %s/%s: not an image type (valid types: %s)", localeName, typeName, strings.Join(validImageTypes, ", "))
 				continue
 			}
 

@@ -109,7 +109,7 @@ func runGet(cmd *cobra.Command, args []string) error {
 	}
 
 	// Create a temporary edit to verify access and get app info
-	edit, err := client.CreateEdit()
+	edit, err := client.OpenEdit()
 	if err != nil {
 		return err
 	}
