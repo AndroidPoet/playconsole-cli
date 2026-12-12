@@ -5,5 +5,40 @@
     "creator": "AndroidPoet",
     "icon": "",
     "platform": ["Android"]
+  },
+  {
+    "app": "Tagly",
+    "link": "https://play.google.com/store/apps/details?id=com.ptrbrynt.tagly",
+    "creator": "ptrbrynt",
+    "icon": "",
+    "platform": ["Android"]
+  },
+  {
+    "app": "Syncwich",
+    "link": "https://github.com/pschmitt/syncwich",
+    "creator": "pschmitt",
+    "icon": "",
+    "platform": ["Android"]
+  },
+  {
+    "app": "AUGH!",
+    "link": "https://github.com/pschmitt/augh",
+    "creator": "pschmitt",
+    "icon": "",
+    "platform": ["Android"]
+  },
+  {
+    "app": "Nyetbox",
+    "link": "https://github.com/pschmitt/nyetbox",
+    "creator": "pschmitt",
+    "icon": "",
+    "platform": ["Android"]
+  },
+  {
+    "app": "Stricknani",
+    "link": "https://github.com/pschmitt/stricknani",
+    "creator": "pschmitt",
+    "icon": "",
+    "platform": ["Android"]
   }
 ]

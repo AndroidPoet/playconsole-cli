@@ -338,6 +338,11 @@ gpc tracks list -o minimal         # First field only (piping)
 | App | Creator |
 |-----|---------|
 | [Wally](https://play.google.com/store/apps/details?id=com.androidpoet.wally) | [@AndroidPoet](https://github.com/AndroidPoet) |
+| [Tagly](https://play.google.com/store/apps/details?id=com.ptrbrynt.tagly) | [@ptrbrynt](https://github.com/ptrbrynt) |
+| [Syncwich](https://github.com/pschmitt/syncwich) | [@pschmitt](https://github.com/pschmitt) |
+| [AUGH!](https://github.com/pschmitt/augh) | [@pschmitt](https://github.com/pschmitt) |
+| [Nyetbox](https://github.com/pschmitt/nyetbox) | [@pschmitt](https://github.com/pschmitt) |
+| [Stricknani](https://github.com/pschmitt/stricknani) | [@pschmitt](https://github.com/pschmitt) |
 <!-- WALL_OF_APPS_END -->
 
 <details>
